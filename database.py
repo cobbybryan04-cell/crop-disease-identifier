@@ -55,10 +55,13 @@ def get_all_scans():
     conn.close()
     return scans
 
-def delete_scan(scan_id):
+def delete_scan(scan_id, user_id=None):
     conn = sqlite3.connect('crop_disease.db')
     cursor = conn.cursor()
-    cursor.execute('DELETE FROM scans WHERE id = ?', (scan_id,))
+    if user_id is None:
+        cursor.execute('DELETE FROM scans WHERE id = ?', (scan_id,))
+    else:
+        cursor.execute('DELETE FROM scans WHERE id = ? AND user_id = ?', (scan_id, user_id))
     conn.commit()
     conn.close()
 

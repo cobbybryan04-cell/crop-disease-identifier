@@ -1,4 +1,6 @@
 import os
+import re
+import uuid
 import base64
 from groq import Groq
 from flask import Flask, render_template, request, redirect, url_for, session, flash, send_from_directory, jsonify
@@ -10,14 +12,14 @@ import bcrypt
 load_dotenv()
 
 app = Flask(__name__)
-app.secret_key = 'cropkey2026'
+app.secret_key = os.getenv('SECRET_KEY')
 app.config['UPLOAD_FOLDER'] = os.path.abspath('uploads')
 app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024
 
 ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif'}
 GROQ_API_KEY = os.getenv('GROQ_API_KEY')
-ADMIN_USERNAME = 'admin'
-ADMIN_PASSWORD = 'cropAdmin2026'
+ADMIN_USERNAME = os.getenv('ADMIN_USERNAME', 'admin')
+ADMIN_PASSWORD = os.getenv('ADMIN_PASSWORD')
 
 def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
@@ -29,7 +31,7 @@ def analyze_crop_image(image_path):
     ext = image_path.rsplit('.', 1)[1].lower()
     media_type = 'image/jpeg' if ext == 'jpg' else f'image/{ext}'
     response = client.chat.completions.create(
-        model='meta-llama/llama-4-scout-17b-16e-instruct',
+       model='qwen/qwen3.8-27b',
         messages=[
             {
                 'role': 'user',
@@ -55,7 +57,7 @@ TREATMENT: [answer]'''
                 ]
             }
         ],
-        max_tokens=1024
+                max_tokens=2000
     )
     return response.choices[0].message.content
 
@@ -66,6 +68,7 @@ def parse_analysis(analysis_text):
         'severity': 'Unknown',
         'treatment': 'Unknown'
     }
+    analysis_text = re.sub(r'<think>.*?</think>', '', analysis_text, flags=re.DOTALL).replace('**', '')
     lines = analysis_text.strip().split('\n')
     for line in lines:
         if line.startswith('CROP TYPE:'):
@@ -156,10 +159,16 @@ def upload():
     if file.filename == '':
         return redirect(url_for('index'))
     if file and allowed_file(file.filename):
-        filename = secure_filename(file.filename)
+        ext = file.filename.rsplit('.', 1)[1].lower()
+        filename = f'{uuid.uuid4().hex}.{ext}'
         filepath = os.path.join(app.config['UPLOAD_FOLDER'], filename)
         file.save(filepath)
-        analysis_text = analyze_crop_image(filepath)
+        try:
+            analysis_text = analyze_crop_image(filepath)
+        except Exception:
+            os.remove(filepath)
+            flash('The analysis service is not available right now. Please try again in a moment.', 'error')
+            return redirect(url_for('index'))
         result = parse_analysis(analysis_text)
         save_scan(
             user_id,
@@ -186,7 +195,8 @@ def history():
 def delete(scan_id):
     if 'user_id' not in session and 'admin' not in session:
         return redirect(url_for('login'))
-    delete_scan(scan_id)
+    owner = None if 'admin' in session else session['user_id']
+    delete_scan(scan_id, owner)
     return redirect(url_for('history'))
 
 @app.route('/delete-all')
@@ -213,7 +223,7 @@ def chatbot_ask():
     user_message = data.get('message', '')
     client = Groq(api_key=GROQ_API_KEY)
     response = client.chat.completions.create(
-        model='meta-llama/llama-4-scout-17b-16e-instruct',
+        model='qwen/qwen3.8-27b',
         messages=[
             {
                 'role': 'system',
@@ -234,7 +244,7 @@ def chatbot_ask():
                 'content': user_message
             }
         ],
-        max_tokens=500
+        max_tokens=2000
     )
     bot_response = response.choices[0].message.content
     return jsonify({'response': bot_response})
@@ -244,7 +254,7 @@ def admin_login():
     if request.method == 'POST':
         username = request.form['username']
         password = request.form['password']
-        if username == ADMIN_USERNAME and password == ADMIN_PASSWORD:
+        if ADMIN_PASSWORD and username == ADMIN_USERNAME and password == ADMIN_PASSWORD:
             session['admin'] = True
             session['user_name'] = 'Admin'
             return redirect(url_for('admin_dashboard'))

@@ -31,6 +31,11 @@
             <h2>Identify Crop Diseases Instantly</h2>
             <p>Upload a photo of your crop and our AI will identify any diseases and suggest treatments</p>
         </div>
+        {% with messages = get_flashed_messages(with_categories=true) %}
+  {% for category, message in messages %}
+    <div class="alert alert-{{ category }}">{{ message }}</div>
+  {% endfor %}
+{% endwith %}
 
        <div class="upload-box">
     <div class="camera-tabs">
